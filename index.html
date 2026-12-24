@@ -66,8 +66,8 @@ const tm=t=>{const[a,b]=t.split(":");return +a*60+ +b};
 const need=()=>Math.max(60,[...sel.svc].reduce((a,i)=>a+MIN[i],0));
 const taken=t=>{if(sel.day==null)return false;const dt=isoD(days[sel.day]),a=tm(t),b=a+need();return busy.some(x=>String(x.date).slice(0,10)===dt&&tm(String(x.time).slice(0,5))<b&&a<tm(String(x.time).slice(0,5))+(+x.min||60))};
 function renderTimes(){$("times").innerHTML=SLOTS.map(t=>{const b=taken(t);return `<div class="t${b?" busy":""}${!b&&sel.time===t?" sel":""}">${t}${b?"<small>dolu</small>":""}</div>`}).join("");if(sel.time&&taken(sel.time)){sel.time=null}}
-async function loadBusy(){try{const ac=new AbortController();setTimeout(()=>ac.abort(),8000);const r=await(await fetch(API+"?busy=1",{signal:ac.signal,cache:"no-store"})).json();if(r.busy){busy=r.busy;renderTimes();if(st==3)$("nx").disabled=(sel.day==null||!sel.time)}}catch(e){}}
-renderTimes();loadBusy();setInterval(loadBusy,20000);
+async function loadBusy(){try{const ac=new AbortController();setTimeout(()=>ac.abort(),20000);const r=await(await fetch(API+"?busy=1",{signal:ac.signal,cache:"no-store"})).json();if(r.busy){busy=r.busy;renderTimes();if(st==3)$("nx").disabled=(sel.day==null||!sel.time);return true}}catch(e){}return false}
+renderTimes();loadBusy();setInterval(()=>{if(!sending)loadBusy()},20000);
 const total=()=>[...sel.svc].reduce((a,i)=>a+SVC[i][2],0);
 function show(n){st=n;document.querySelectorAll(".step").forEach((e,i)=>e.classList.toggle("show",i+1==n));
  document.querySelectorAll(".bar i").forEach((e,i)=>e.classList.toggle("on",i<Math.min(n,4)));
@@ -84,12 +84,24 @@ document.addEventListener("click",e=>{const c=e.target.closest(".c,.s,.d,.t");if
  else{document.querySelectorAll(".t").forEach(x=>x.classList.remove("sel"));c.classList.add("sel");sel.time=c.childNodes[0].textContent}
  show(st)});
 $("bk").onclick=()=>show(st-1);
-$("nx").onclick=async()=>{if(st<4)return show(st+1);await loadBusy();if(!sel.time){alert("Bu vaxt artıq tutulub. Başqa vaxt seçin 💗");return show(3)}
- const dd=days[sel.day];const nm=$("nm").value.trim()||"Müştəri";
- const msg=`Salam Aysun! Yazılmaq istəyirəm 💅\nAd: ${nm}\nXidmət: ${[...sel.svc].map(i=>SVC[i][0]).join(", ")}\nTon: ${TON[sel.ton][0]}\nVaxt: ${dd.getDate()} ${AZF[dd.getMonth()]}, ${sel.time}\nQiymət: ${total()} AZN`;
- const iso=dd.getFullYear()+"-"+String(dd.getMonth()+1).padStart(2,"0")+"-"+String(dd.getDate()).padStart(2,"0");
- const sent=fetch(API,{method:"POST",mode:"no-cors",keepalive:true,headers:{"Content-Type":"text/plain"},body:JSON.stringify({action:"add",date:iso,time:sel.time,name:nm,phone:"",svc:[...sel.svc].map(i=>SVC[i][0]).join(", "),ton:TON[sel.ton][0],col:TON[sel.ton][1][2],price:total(),min:[...sel.svc].reduce((a,i)=>a+MIN[i],0)})}).catch(()=>{});
- hearts();Promise.race([sent.catch(()=>{}),new Promise(r=>setTimeout(r,3500))]).then(()=>{show(5);window.open("https://wa.me/"+PHONE+"?text="+encodeURIComponent(msg),"_blank")})};
+let sending=false,cid=null,cidKey="";
+$("nx").onclick=async()=>{if(st<4)return show(st+1);if(sending)return;sending=true;const nx=$("nx");nx.disabled=true;nx.textContent="Yoxlanılır…";
+ const fail=(m,n)=>{sending=false;show(n);alert(m)};
+ const BUSY="Bu vaxt artıq tutulub. Başqa vaxt seçin 💗",NET="İnternet zəifdir, yazılış göndərilmədi. Bir az sonra yenidən basın 💗";
+ try{
+ const dd=days[sel.day],iso=isoD(dd),time=sel.time,nm=$("nm").value.trim()||"Müştəri";
+ if(!time)return fail(BUSY,3);
+ const svc=[...sel.svc].map(i=>SVC[i][0]).join(", "),key=[iso,time,svc,nm].join("|");
+ // eyni yazılışın təkrar göndərilməsi ikinci qeyd yaratmır
+ const retry=cid&&cidKey===key;if(!retry){cid="w"+Date.now().toString(36)+Math.random().toString(36).slice(2,10);cidKey=key;
+  if(!await loadBusy()){cid=null;return fail(NET,4)}
+  if(sel.time!==time){cid=null;return fail(BUSY,3)}}
+ const msg=`Salam Aysun! Yazılmaq istəyirəm 💅\nAd: ${nm}\nXidmət: ${svc}\nTon: ${TON[sel.ton][0]}\nVaxt: ${dd.getDate()} ${AZF[dd.getMonth()]}, ${time}\nQiymət: ${total()} AZN`;
+ let r;try{const ac=new AbortController();setTimeout(()=>ac.abort(),30000);r=await(await fetch(API,{method:"POST",signal:ac.signal,headers:{"Content-Type":"text/plain"},body:JSON.stringify({action:"add",cid,date:iso,time,name:nm,phone:"",svc,ton:TON[sel.ton][0],col:TON[sel.ton][1][2],price:total(),min:need()})})).json()}catch(e){sel.time=time;return fail(NET,4)}
+ if(r.error==="busy"){cid=null;sel.time=null;busy.push({date:iso,time,min:need()});renderTimes();loadBusy();return fail(BUSY,3)}
+ if(!r.ok){sel.time=time;return fail(NET,4)}
+ hearts();show(5);const u="https://wa.me/"+PHONE+"?text="+encodeURIComponent(msg);if(!window.open(u,"_blank"))location.href=u;
+ }catch(e){fail(NET,4)}};
 // demo for screenshots
 const q=new URLSearchParams(location.search);if(q.get("demo")){sel.svc=new Set([0,2]);sel.ton=0;sel.day=2;sel.time="13:00";
  document.querySelectorAll(".c")[0].classList.add("sel");document.querySelectorAll(".c")[2].classList.add("sel");document.querySelectorAll(".s")[0].classList.add("sel");document.querySelectorAll(".d")[2].classList.add("sel");document.querySelectorAll(".t")[2].classList.add("sel");$("nm").value="Leyla"}
